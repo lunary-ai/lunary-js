@@ -5,7 +5,6 @@ import {
   debounce,
   cleanExtra,
   formatLog,
-  sleep,
 } from "./utils"
 
 import {
@@ -22,6 +21,7 @@ import {
 import { Thread } from "./thread"
 
 const MAX_CHUNK_SIZE = 20
+const INGEST_TIMEOUT_MS = 10_000
 
 class Lunary {
   publicKey?: string
@@ -32,7 +32,7 @@ class Lunary {
   runtime?: string
 
   queue: any[] = []
-  private queueRunning: boolean = false
+  private inFlight?: Promise<void>
 
   private templateCache: Record<string, { timestamp: number; data: any }> = {}
   private didWarnAboutAppId = false
@@ -145,38 +145,85 @@ class Lunary {
   // Wait 500ms to allow other events to be added to the queue
   private debouncedProcessQueue = debounce(() => this.processQueue())
 
-  async processQueue() {
-    if (!this.queue.length || this.queueRunning) return
+  processQueue(): Promise<void> {
+    if (this.inFlight) return this.inFlight
+    if (!this.queue.length) return Promise.resolve()
+    this.inFlight = this.drainQueue()
+    return this.inFlight
+  }
 
-    this.queueRunning = true
-
+  private async drainQueue() {
     try {
-      if (this.verbose)
-        console.log(`Lunary: Sending events now to ${this.apiUrl}`)
+      while (this.queue.length) {
+        // Detach just this batch. New arrivals belong to the next request.
+        await this.sendBatch(this.queue.splice(0, MAX_CHUNK_SIZE))
+      }
+    } finally {
+      this.inFlight = undefined
+    }
+  }
 
-      const copy = this.queue.slice()
+  private async sendBatch(events: Event[]) {
+    let status: number | undefined
+    const report = (
+      reason: string,
+      rejected = 0,
+      unconfirmed = events.length
+    ) => {
+      // Responses and exceptions may contain credentials, run IDs or user data.
+      console.error(
+        `Lunary: Ingestion failed. ${reason} http_status=${status ?? "n/a"} batch_size=${events.length} rejected=${rejected} unconfirmed=${unconfirmed}. Batch will not be retried.`
+      )
+    }
 
-      await fetch(`${this.apiUrl}/v1/runs/ingest`, {
+    let stage = "Could not encode events."
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : undefined
+    const timeout =
+      controller && setTimeout(() => controller.abort(), INGEST_TIMEOUT_MS)
+    try {
+      const body = JSON.stringify({ events })
+      stage = "Request failed. Delivery unconfirmed."
+      const response = await fetch(`${this.apiUrl}/v1/runs/ingest`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer " + (this.privateKey || this.publicKey),
         },
-        body: JSON.stringify({ events: copy }),
+        body,
+        signal: controller?.signal,
       })
+      status = response.status
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return report("HTTP request rejected.")
+      }
+
+      stage = "Invalid acknowledgment. Delivery unconfirmed."
+      const data = await response.json()
+      const results = data?.results
+      if (!Array.isArray(results) || results.length > events.length) {
+        return report(stage)
+      }
+
+      // The server can reorder events and a start/end pair shares a run ID.
+      // Replaying the batch would duplicate writes that already succeeded.
+      const rejected = results.filter((item) => item?.success === false).length
+      const accepted = results.filter((item) => item?.success === true).length
+      const unconfirmed = events.length - accepted - rejected
+      if (rejected || unconfirmed) {
+        return report("Incomplete delivery.", rejected, unconfirmed)
+      }
 
       if (this.verbose) console.log("Lunary: Events sent")
-
-      // Clear the events we just sent (don't clear it all in case new events were added while sending)
-      this.queue = this.queue.slice(copy.length)
-
-      this.queueRunning = false
-
-      // If there are new events in the queue
-      if (this.queue.length) this.processQueue()
-    } catch (error) {
-      this.queueRunning = false
-      console.error("Error sending event(s) to Lunary", error)
+    } catch {
+      report(
+        controller?.signal.aborted
+          ? "Request timed out. Delivery unconfirmed."
+          : stage
+      )
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
@@ -418,24 +465,9 @@ class Lunary {
     })
   }
 
-  /**
-   * Make sure the queue is flushed before exiting the program
-   */
-  async flush() {
-    if (!this.queueRunning) {
-      return await this.processQueue()
-    }
-
-    // Wait for a maximum of 10 seconds to send the already running queue
-    let counter = 0
-    while (this.queueRunning) {
-      sleep(100)
-      counter++
-
-      if (counter === 10) {
-        break
-      }
-    }
+  /** Wait for the active batch and queued events to finish their delivery attempts. */
+  flush(): Promise<void> {
+    return this.processQueue()
   }
 }
 

@@ -3,8 +3,8 @@
 var _chunkUTD4W7NVcjs = require('./chunk-UTD4W7NV.cjs');
 
 
-var _chunkJZ3QLL77cjs = require('./chunk-JZ3QLL77.cjs');
-require('./chunk-ICOI2EVK.cjs');
+var _chunkAAK25EVYcjs = require('./chunk-AAK25EVY.cjs');
+require('./chunk-N7OQZ4QP.cjs');
 
 
 
@@ -124,7 +124,7 @@ var LunaryHandler = (_class = class extends _chunkCAQMITRKcjs.BaseCallbackHandle
   
   constructor(fields = {}) {
     super(fields);_class.prototype.__init.call(this);;
-    this.lunary = _chunkJZ3QLL77cjs.src_default;
+    this.lunary = _chunkAAK25EVYcjs.src_default;
     if (fields) {
       const { appId, apiUrl, publicKey, verbose } = fields;
       this.lunary.init({
@@ -265,7 +265,7 @@ var LunaryHandler = (_class = class extends _chunkCAQMITRKcjs.BaseCallbackHandle
 }, _class);
 var replaceDoubleCurlyBraces = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (str) => str.replaceAll("{{", "{").replaceAll("}}", "}"), "replaceDoubleCurlyBraces");
 async function getLangChainTemplate(slug) {
-  const template = await _chunkJZ3QLL77cjs.src_default.renderTemplate(slug);
+  const template = await _chunkAAK25EVYcjs.src_default.renderTemplate(slug);
   if (template.prompt) {
     const text = replaceDoubleCurlyBraces(template.prompt);
     const prompt = _chunkCAQMITRKcjs.PromptTemplate.fromTemplate(text);

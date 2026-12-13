@@ -1,11 +1,11 @@
 "use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }
 
-var _chunkJZ3QLL77cjs = require('./chunk-JZ3QLL77.cjs');
+var _chunkAAK25EVYcjs = require('./chunk-AAK25EVY.cjs');
 
 
 
 
-var _chunkICOI2EVKcjs = require('./chunk-ICOI2EVK.cjs');
+var _chunkN7OQZ4QPcjs = require('./chunk-N7OQZ4QP.cjs');
 
 
 var _chunkEC6JY3PVcjs = require('./chunk-EC6JY3PV.cjs');
@@ -79,7 +79,7 @@ var parseUsage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (usage) =
     "cache_creation_input_tokens"
   );
   const cacheReadInputTokens = getProperty(usage, "cache_read_input_tokens");
-  const tokenUsage = _chunkICOI2EVKcjs.cleanExtra.call(void 0, {
+  const tokenUsage = _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
     prompt,
     completion,
     promptCached: cacheCreationInputTokens != null || cacheReadInputTokens != null ? (cacheCreationInputTokens || 0) + (cacheReadInputTokens || 0) : void 0
@@ -111,7 +111,7 @@ var buildMetadata = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (messa
 var parseAnthropicMessage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (message) => {
   if (!message)
     return void 0;
-  return _chunkICOI2EVKcjs.cleanExtra.call(void 0, {
+  return _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
     role: getProperty(message, "role"),
     content: normalizeContent(getProperty(message, "content")),
     parsed_output: serializeValue(getProperty(message, "parsed_output")),
@@ -190,14 +190,14 @@ var updateUsageState = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (to
   }
 }, "updateUsageState");
 var buildStreamResult = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (contentBlocks, tokenUsage, state) => {
-  const message = _chunkICOI2EVKcjs.cleanExtra.call(void 0, {
+  const message = _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
     role: state.role || "assistant",
     content: finalizeContentBlocks(contentBlocks),
     id: state.message_id,
     model: state.model || state.name,
     stop_reason: state.stop_reason,
     stop_sequence: state.stop_sequence,
-    usage: _chunkICOI2EVKcjs.cleanExtra.call(void 0, {
+    usage: _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
       input_tokens: tokenUsage.prompt,
       output_tokens: tokenUsage.completion,
       cache_creation_input_tokens: state.cache_creation_input_tokens,
@@ -209,7 +209,7 @@ var buildStreamResult = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (c
   });
   return {
     ...message,
-    tokensUsage: Object.keys(_chunkICOI2EVKcjs.cleanExtra.call(void 0, tokenUsage)).length ? _chunkICOI2EVKcjs.cleanExtra.call(void 0, tokenUsage) : void 0,
+    tokensUsage: Object.keys(_chunkN7OQZ4QPcjs.cleanExtra.call(void 0, tokenUsage)).length ? _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, tokenUsage) : void 0,
     metadata: buildMetadata(message)
   };
 }, "buildStreamResult");
@@ -254,7 +254,7 @@ var buildTrackedParams = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (
       rawExtra[param] = serializeValue(request[param]);
     }
   }
-  return _chunkICOI2EVKcjs.cleanExtra.call(void 0, rawExtra);
+  return _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, rawExtra);
 }, "buildTrackedParams");
 var parseTrackedResult = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (result) => ({
   output: parseAnthropicMessage(
@@ -295,7 +295,7 @@ var buildPromiseLike = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (pr
     finally: promise.finally.bind(promise),
     [Symbol.toStringTag]: "Promise"
   },
-  _chunkICOI2EVKcjs.cleanExtra.call(void 0, extras)
+  _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, extras)
 ), "buildPromiseLike");
 var wrapTrackedStream = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (stream, onComplete, onError, fallbackName) => {
   const contentBlocks = [];
@@ -392,12 +392,12 @@ var wrapTrackedStream = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (s
 }, "wrapTrackedStream");
 var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (api, createMethod, defaults = {}) => {
   return (request, options) => {
-    const runId = _chunkICOI2EVKcjs.generateUUID.call(void 0, );
+    const runId = _chunkN7OQZ4QPcjs.generateUUID.call(void 0, );
     const { providerRequest, trackedRequest } = buildTrackedRequest(
       request,
       defaults
     );
-    _chunkJZ3QLL77cjs.src_default.trackEvent("llm", "start", {
+    _chunkAAK25EVYcjs.src_default.trackEvent("llm", "start", {
       runId,
       input: trackedRequest.input,
       metadata: trackedRequest.metadata,
@@ -414,7 +414,7 @@ var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, 
         return;
       settled = true;
       const parsedResult = parseTrackedResult(result2);
-      _chunkJZ3QLL77cjs.src_default.trackEvent("llm", "end", {
+      _chunkAAK25EVYcjs.src_default.trackEvent("llm", "end", {
         runId,
         name: trackedRequest.name,
         output: parsedResult.output,
@@ -422,18 +422,18 @@ var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, 
         metadata: parsedResult.metadata
       });
       if (providerRequest.stream) {
-        await _chunkJZ3QLL77cjs.src_default.flush();
+        await _chunkAAK25EVYcjs.src_default.flush();
       }
     }, "finishSuccess");
     const finishError = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, async (error) => {
       if (settled)
         return;
       settled = true;
-      _chunkJZ3QLL77cjs.src_default.trackEvent("llm", "error", {
+      _chunkAAK25EVYcjs.src_default.trackEvent("llm", "error", {
         runId,
-        error: _chunkICOI2EVKcjs.cleanError.call(void 0, error)
+        error: _chunkN7OQZ4QPcjs.cleanError.call(void 0, error)
       });
-      await _chunkJZ3QLL77cjs.src_default.processQueue();
+      await _chunkAAK25EVYcjs.src_default.processQueue();
     }, "finishError");
     let result;
     try {

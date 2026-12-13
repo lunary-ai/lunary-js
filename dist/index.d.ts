@@ -1,5 +1,5 @@
 import { WrappableFn, WrappedFn, WrapParams } from './types.js';
-import { L as Lunary } from './lunary-7-kpXyun.js';
+import { L as Lunary } from './lunary-aLNkZPQN.js';
 
 declare class BackendMonitor extends Lunary {
     private wrap;
