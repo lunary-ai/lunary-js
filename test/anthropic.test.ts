@@ -164,8 +164,29 @@ describe("anthropic", () => {
       ],
       messages: [
         {
+          role: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "Let me check the weather tool.",
+            },
+            {
+              type: "tool_use",
+              id: "toolu_123",
+              name: "get_weather",
+              input: { location: "San Francisco" },
+            },
+          ],
+        },
+        {
           role: "user",
-          content: "What is the weather in San Francisco?",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_123",
+              content: "72F and sunny",
+            },
+          ],
         },
       ],
     })
@@ -201,8 +222,29 @@ describe("anthropic", () => {
         content: "You are helpful.",
       },
       {
-        role: "user",
-        content: "What is the weather in San Francisco?",
+        role: "assistant",
+        content: [
+          {
+            type: "text",
+            text: "Let me check the weather tool.",
+          },
+        ],
+        tool_calls: [
+          {
+            id: "toolu_123",
+            type: "function",
+            function: {
+              name: "get_weather",
+              arguments: '{"location":"San Francisco"}',
+            },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        name: "get_weather",
+        tool_call_id: "toolu_123",
+        content: "72F and sunny",
       },
     ])
 
@@ -219,14 +261,176 @@ describe("anthropic", () => {
     expect(endEvent.output.role).toBe("assistant")
     expect(endEvent.output.id).toBe("msg_test")
     expect(endEvent.output.stop_reason).toBe("tool_use")
-    expect(endEvent.output.content[0].type).toBe("thinking")
-    expect(endEvent.output.content[1].type).toBe("tool_use")
-    expect(endEvent.output.content[2].text).toContain("72F")
+    expect(endEvent.output.content).toEqual([
+      {
+        type: "thinking",
+        thinking: "I should use the weather tool.",
+        signature: "sig_123",
+      },
+      {
+        type: "text",
+        text: "It is 72F in San Francisco.",
+      },
+    ])
+    expect(endEvent.output.tool_calls).toEqual([
+      {
+        id: "toolu_123",
+        type: "function",
+        function: {
+          name: "get_weather",
+          arguments: '{"location":"San Francisco"}',
+        },
+      },
+    ])
     expect(endEvent.tokensUsage).toEqual({
       prompt: 12,
       completion: 7,
       promptCached: 6,
     })
+  })
+
+  test("normalizes mixed anthropic tool_result inputs into user and tool messages", async () => {
+    const client = monitorAnthropic({
+      messages: {
+        create: async (request) => ({
+          id: "msg_tool_input",
+          model: request.model,
+          role: "assistant",
+          content: [{ type: "text", text: "Thanks, I used the tool result." }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: {
+            input_tokens: 10,
+            output_tokens: 5,
+          },
+        }),
+      },
+    })
+
+    await client.messages.create({
+      model: "claude-sonnet-4-5-20250929",
+      max_tokens: 256,
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_vienna",
+              name: "get_weather",
+              input: { city: "Vienna" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "Here is the latest tool result.",
+            },
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_vienna",
+              content: {
+                weather: "sunny",
+                temperature: "20C",
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    await lunary.flush()
+
+    const events = getRunEvents(payloads)
+    const startEvent = events[0]
+
+    expect(startEvent.input).toEqual([
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            id: "toolu_vienna",
+            type: "function",
+            function: {
+              name: "get_weather",
+              arguments: '{"city":"Vienna"}',
+            },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "Here is the latest tool result.",
+          },
+        ],
+      },
+      {
+        role: "tool",
+        name: "get_weather",
+        tool_call_id: "toolu_vienna",
+        content: '{\n  "weather": "sunny",\n  "temperature": "20C"\n}',
+      },
+    ])
+  })
+
+  test("matches parallel results by ID without changing provider messages", async () => {
+    const messages = [
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "a", name: "lookup", input: { n: 1 } },
+          { type: "tool_use", id: "b", name: "check", input: { n: 2 } },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "b",
+            content: [
+              { type: "text", text: "ok" },
+              { type: "text", text: "done" },
+            ],
+          },
+          { type: "tool_result", tool_use_id: "a", content: "found" },
+        ],
+      },
+    ]
+    const original = JSON.parse(JSON.stringify(messages))
+    const result = {
+      role: "assistant",
+      content: [{ type: "server_tool_use", id: "c", name: "search" }],
+    }
+    const client = monitorAnthropic({
+      messages: {
+        create: async (request) => {
+          expect(request.messages).toEqual(original)
+          return result
+        },
+      },
+    })
+    const reply = await client.messages.create({
+      model: "test-model",
+      max_tokens: 32,
+      messages,
+    })
+    await lunary.flush()
+    expect(messages).toEqual(original)
+    expect(reply).toBe(result)
+    const [start, end] = getRunEvents(payloads)
+    expect(start.input.slice(1)).toEqual([
+      { role: "tool", name: "check", tool_call_id: "b", content: "ok\n\ndone" },
+      { role: "tool", name: "lookup", tool_call_id: "a", content: "found" },
+    ])
+    expect(end.output.content).toEqual(result.content)
+    expect(end.output.tool_calls).toBeUndefined()
   })
 
   test("tracks streaming anthropic messages.create", async () => {
@@ -470,6 +674,89 @@ describe("anthropic", () => {
       type: "text",
       text: "partial",
     })
+  })
+
+  test("normalizes streamed anthropic tool_use output into tool_calls", async () => {
+    const client = monitorAnthropic({
+      messages: {
+        create: async () => ({
+          [Symbol.asyncIterator]: async function* () {
+            yield {
+              type: "message_start",
+              message: {
+                id: "msg_stream_tool",
+                role: "assistant",
+                model: "claude-sonnet-4-5-20250929",
+                usage: {
+                  input_tokens: 13,
+                  output_tokens: 0,
+                },
+              },
+            }
+            yield {
+              type: "content_block_start",
+              index: 0,
+              content_block: {
+                type: "tool_use",
+                id: "toolu_stream_1",
+                name: "get_weather",
+                input: {},
+              },
+            }
+            yield {
+              type: "content_block_delta",
+              index: 0,
+              delta: {
+                type: "input_json_delta",
+                partial_json: '{"city":"Paris"}',
+              },
+            }
+            yield {
+              type: "message_delta",
+              delta: {
+                stop_reason: "tool_use",
+                stop_sequence: null,
+              },
+              usage: {
+                input_tokens: 13,
+                output_tokens: 5,
+              },
+            }
+            yield { type: "message_stop" }
+          },
+        }),
+      },
+    })
+
+    const stream = await client.messages.create({
+      model: "claude-sonnet-4-5-20250929",
+      max_tokens: 128,
+      stream: true,
+      messages: [{ role: "user", content: "Use the weather tool." }],
+    })
+
+    for await (const _part of stream as AsyncIterable<any>) {
+      // consume the stream
+    }
+
+    await lunary.flush()
+
+    const events = getRunEvents(payloads)
+    const endEvent = events[1]
+
+    expect(endEvent.output.role).toBe("assistant")
+    expect(endEvent.output.content).toBeUndefined()
+    expect(endEvent.output.tool_calls).toEqual([
+      {
+        id: "toolu_stream_1",
+        type: "function",
+        function: {
+          name: "get_weather",
+          arguments: '{"city":"Paris"}',
+        },
+      },
+    ])
+    expect(endEvent.metadata.stopReason).toBe("tool_use")
   })
 
   test("preserves raw stream abort semantics for controller.abort()", async () => {

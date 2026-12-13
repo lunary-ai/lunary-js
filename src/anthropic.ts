@@ -107,6 +107,171 @@ const normalizeContent = (content) => {
   return serializeValue(content)
 }
 
+const stringifyToolArguments = (value) => {
+  if (typeof value === "string") return value
+  const serialized = serializeValue(value)
+  return JSON.stringify(serialized ?? {})
+}
+
+const stringifyToolResultContent = (value) => {
+  if (typeof value === "string") return value
+  if (value == null) return ""
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value)
+  }
+  const serialized = serializeValue(value)
+  if (
+    Array.isArray(serialized) &&
+    serialized.every(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        item.type === "text" &&
+        typeof item.text === "string",
+    )
+  ) {
+    return serialized.map((item) => item.text).join("\n\n")
+  }
+  return JSON.stringify(serialized, null, 2)
+}
+
+const buildTrackedToolCall = (toolCall) => {
+  const serializedToolCall = serializeValue(toolCall) || {}
+  const fn = getProperty(serializedToolCall, "function") || {}
+  return cleanExtra({
+    id: getProperty(serializedToolCall, "id"),
+    type: "function",
+    function: cleanExtra({
+      name: getProperty(fn, "name") || getProperty(serializedToolCall, "name"),
+      arguments:
+        getProperty(fn, "arguments") != null
+          ? stringifyToolArguments(getProperty(fn, "arguments"))
+          : stringifyToolArguments(getProperty(serializedToolCall, "input")),
+    }),
+  })
+}
+
+const parseExistingToolCalls = (toolCalls) => {
+  if (!Array.isArray(toolCalls)) return []
+  return toolCalls.map(buildTrackedToolCall).filter((toolCall) => toolCall?.id)
+}
+
+const registerToolCallNames = (
+  toolNameById: Record<string, string>,
+  toolCalls: ReturnType<typeof buildTrackedToolCall>[],
+) => {
+  for (const toolCall of toolCalls || []) {
+    const id = getProperty(toolCall, "id")
+    const name = getProperty(getProperty(toolCall, "function"), "name")
+    if (id != null && name != null) {
+      toolNameById[id] = name
+    }
+  }
+}
+
+const buildBaseTrackedMessage = (
+  message,
+  overrides: Record<string, unknown> = {},
+) =>
+  cleanExtra({
+    role: getProperty(message, "role"),
+    content: normalizeContent(getProperty(message, "content")),
+    parsed_output: serializeValue(getProperty(message, "parsed_output")),
+    refusal: getProperty(message, "refusal"),
+    name: getProperty(message, "name"),
+    tool_call_id: getProperty(message, "tool_call_id"),
+    id: getProperty(message, "id"),
+    model: getProperty(message, "model"),
+    stop_reason: getProperty(message, "stop_reason"),
+    stop_sequence: getProperty(message, "stop_sequence"),
+    ...overrides,
+  }) as ChatMessage
+
+const normalizeAssistantMessage = (
+  message,
+  toolNameById: Record<string, string> = {},
+) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"))
+  const existingToolCalls = parseExistingToolCalls(
+    getProperty(message, "tool_calls") || getProperty(message, "toolCalls"),
+  )
+  const contentToolCalls = []
+  let content = normalizedContent
+  if (Array.isArray(normalizedContent)) {
+    const remainingContent = []
+    for (const block of normalizedContent) {
+      if (getProperty(block, "type") === "tool_use") {
+        contentToolCalls.push(buildTrackedToolCall(block))
+      } else {
+        remainingContent.push(block)
+      }
+    }
+    content = remainingContent.length ? remainingContent : undefined
+  }
+  const toolCalls = [...existingToolCalls, ...contentToolCalls]
+  registerToolCallNames(toolNameById, toolCalls)
+  return buildBaseTrackedMessage(message, {
+    content,
+    tool_calls: toolCalls.length ? toolCalls : undefined,
+  })
+}
+
+const normalizeUserMessages = (
+  message,
+  toolNameById: Record<string, string>,
+) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"))
+  if (!Array.isArray(normalizedContent)) {
+    return [buildBaseTrackedMessage(message, { content: normalizedContent })]
+  }
+  const userContent = []
+  const toolMessages: ChatMessage[] = []
+  for (const block of normalizedContent) {
+    if (getProperty(block, "type") !== "tool_result") {
+      userContent.push(block)
+      continue
+    }
+    const toolUseId =
+      getProperty(block, "tool_use_id") || getProperty(block, "toolUseId")
+    toolMessages.push(
+      cleanExtra({
+        role: "tool",
+        content: stringifyToolResultContent(getProperty(block, "content")),
+        name: toolUseId ? toolNameById[toolUseId] : undefined,
+        tool_call_id: toolUseId,
+      }) as ChatMessage,
+    )
+  }
+  const normalizedMessages: ChatMessage[] = []
+  if (userContent.length) {
+    normalizedMessages.push(
+      buildBaseTrackedMessage(message, {
+        content: userContent,
+      }),
+    )
+  }
+  normalizedMessages.push(...toolMessages)
+  return normalizedMessages
+}
+
+const normalizeAnthropicConversation = (messages) => {
+  const normalizedMessages: ChatMessage[] = []
+  const toolNameById: Record<string, string> = {}
+  for (const message of messages || []) {
+    const role = getProperty(message, "role")
+    if (role === "assistant") {
+      normalizedMessages.push(normalizeAssistantMessage(message, toolNameById))
+      continue
+    }
+    if (role === "user") {
+      normalizedMessages.push(...normalizeUserMessages(message, toolNameById))
+      continue
+    }
+    normalizedMessages.push(buildBaseTrackedMessage(message))
+  }
+  return normalizedMessages
+}
+
 const parseUsage = (usage) => {
   if (!usage) return undefined
 
@@ -157,22 +322,14 @@ const buildMetadata = (message) => {
 const parseAnthropicMessage = (message) => {
   if (!message) return undefined
 
-  return cleanExtra({
-    role: getProperty(message, "role"),
-    content: normalizeContent(getProperty(message, "content")),
-    parsed_output: serializeValue(getProperty(message, "parsed_output")),
-    refusal: getProperty(message, "refusal"),
-    name: getProperty(message, "name"),
-    tool_call_id: getProperty(message, "tool_call_id"),
-    id: getProperty(message, "id"),
-    model: getProperty(message, "model"),
-    stop_reason: getProperty(message, "stop_reason"),
-    stop_sequence: getProperty(message, "stop_sequence"),
-  }) as ChatMessage
+  if (getProperty(message, "role") === "assistant") {
+    return normalizeAssistantMessage(message)
+  }
+  return buildBaseTrackedMessage(message)
 }
 
 const parseAnthropicInput = (request) => {
-  const messages = (request.messages || []).map(parseAnthropicMessage)
+  const messages = normalizeAnthropicConversation(request.messages || [])
   const system = request.system
 
   if (system != null) {
