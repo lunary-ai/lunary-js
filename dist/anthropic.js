@@ -69,6 +69,142 @@ var normalizeContent = /* @__PURE__ */ __name((content) => {
     return content;
   return serializeValue(content);
 }, "normalizeContent");
+var stringifyToolArguments = /* @__PURE__ */ __name((value) => {
+  if (typeof value === "string")
+    return value;
+  const serialized = serializeValue(value);
+  return JSON.stringify(serialized ?? {});
+}, "stringifyToolArguments");
+var stringifyToolResultContent = /* @__PURE__ */ __name((value) => {
+  if (typeof value === "string")
+    return value;
+  if (value == null)
+    return "";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  const serialized = serializeValue(value);
+  if (Array.isArray(serialized) && serialized.every(
+    (item) => item && typeof item === "object" && item.type === "text" && typeof item.text === "string"
+  )) {
+    return serialized.map((item) => item.text).join("\n\n");
+  }
+  return JSON.stringify(serialized, null, 2);
+}, "stringifyToolResultContent");
+var buildTrackedToolCall = /* @__PURE__ */ __name((toolCall) => {
+  const serializedToolCall = serializeValue(toolCall) || {};
+  const fn = getProperty(serializedToolCall, "function") || {};
+  return cleanExtra({
+    id: getProperty(serializedToolCall, "id"),
+    type: "function",
+    function: cleanExtra({
+      name: getProperty(fn, "name") || getProperty(serializedToolCall, "name"),
+      arguments: getProperty(fn, "arguments") != null ? stringifyToolArguments(getProperty(fn, "arguments")) : stringifyToolArguments(getProperty(serializedToolCall, "input"))
+    })
+  });
+}, "buildTrackedToolCall");
+var parseExistingToolCalls = /* @__PURE__ */ __name((toolCalls) => {
+  if (!Array.isArray(toolCalls))
+    return [];
+  return toolCalls.map(buildTrackedToolCall).filter((toolCall) => toolCall?.id);
+}, "parseExistingToolCalls");
+var registerToolCallNames = /* @__PURE__ */ __name((toolNameById, toolCalls) => {
+  for (const toolCall of toolCalls || []) {
+    const id = getProperty(toolCall, "id");
+    const name = getProperty(getProperty(toolCall, "function"), "name");
+    if (id != null && name != null) {
+      toolNameById[id] = name;
+    }
+  }
+}, "registerToolCallNames");
+var buildBaseTrackedMessage = /* @__PURE__ */ __name((message, overrides = {}) => cleanExtra({
+  role: getProperty(message, "role"),
+  content: normalizeContent(getProperty(message, "content")),
+  parsed_output: serializeValue(getProperty(message, "parsed_output")),
+  refusal: getProperty(message, "refusal"),
+  name: getProperty(message, "name"),
+  tool_call_id: getProperty(message, "tool_call_id"),
+  id: getProperty(message, "id"),
+  model: getProperty(message, "model"),
+  stop_reason: getProperty(message, "stop_reason"),
+  stop_sequence: getProperty(message, "stop_sequence"),
+  ...overrides
+}), "buildBaseTrackedMessage");
+var normalizeAssistantMessage = /* @__PURE__ */ __name((message, toolNameById = {}) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"));
+  const existingToolCalls = parseExistingToolCalls(
+    getProperty(message, "tool_calls") || getProperty(message, "toolCalls")
+  );
+  const contentToolCalls = [];
+  let content = normalizedContent;
+  if (Array.isArray(normalizedContent)) {
+    const remainingContent = [];
+    for (const block of normalizedContent) {
+      if (getProperty(block, "type") === "tool_use") {
+        contentToolCalls.push(buildTrackedToolCall(block));
+      } else {
+        remainingContent.push(block);
+      }
+    }
+    content = remainingContent.length ? remainingContent : void 0;
+  }
+  const toolCalls = [...existingToolCalls, ...contentToolCalls];
+  registerToolCallNames(toolNameById, toolCalls);
+  return buildBaseTrackedMessage(message, {
+    content,
+    tool_calls: toolCalls.length ? toolCalls : void 0
+  });
+}, "normalizeAssistantMessage");
+var normalizeUserMessages = /* @__PURE__ */ __name((message, toolNameById) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"));
+  if (!Array.isArray(normalizedContent)) {
+    return [buildBaseTrackedMessage(message, { content: normalizedContent })];
+  }
+  const userContent = [];
+  const toolMessages = [];
+  for (const block of normalizedContent) {
+    if (getProperty(block, "type") !== "tool_result") {
+      userContent.push(block);
+      continue;
+    }
+    const toolUseId = getProperty(block, "tool_use_id") || getProperty(block, "toolUseId");
+    toolMessages.push(
+      cleanExtra({
+        role: "tool",
+        content: stringifyToolResultContent(getProperty(block, "content")),
+        name: toolUseId ? toolNameById[toolUseId] : void 0,
+        tool_call_id: toolUseId
+      })
+    );
+  }
+  const normalizedMessages = [];
+  if (userContent.length) {
+    normalizedMessages.push(
+      buildBaseTrackedMessage(message, {
+        content: userContent
+      })
+    );
+  }
+  normalizedMessages.push(...toolMessages);
+  return normalizedMessages;
+}, "normalizeUserMessages");
+var normalizeAnthropicConversation = /* @__PURE__ */ __name((messages) => {
+  const normalizedMessages = [];
+  const toolNameById = {};
+  for (const message of messages || []) {
+    const role = getProperty(message, "role");
+    if (role === "assistant") {
+      normalizedMessages.push(normalizeAssistantMessage(message, toolNameById));
+      continue;
+    }
+    if (role === "user") {
+      normalizedMessages.push(...normalizeUserMessages(message, toolNameById));
+      continue;
+    }
+    normalizedMessages.push(buildBaseTrackedMessage(message));
+  }
+  return normalizedMessages;
+}, "normalizeAnthropicConversation");
 var parseUsage = /* @__PURE__ */ __name((usage) => {
   if (!usage)
     return void 0;
@@ -111,21 +247,13 @@ var buildMetadata = /* @__PURE__ */ __name((message) => {
 var parseAnthropicMessage = /* @__PURE__ */ __name((message) => {
   if (!message)
     return void 0;
-  return cleanExtra({
-    role: getProperty(message, "role"),
-    content: normalizeContent(getProperty(message, "content")),
-    parsed_output: serializeValue(getProperty(message, "parsed_output")),
-    refusal: getProperty(message, "refusal"),
-    name: getProperty(message, "name"),
-    tool_call_id: getProperty(message, "tool_call_id"),
-    id: getProperty(message, "id"),
-    model: getProperty(message, "model"),
-    stop_reason: getProperty(message, "stop_reason"),
-    stop_sequence: getProperty(message, "stop_sequence")
-  });
+  if (getProperty(message, "role") === "assistant") {
+    return normalizeAssistantMessage(message);
+  }
+  return buildBaseTrackedMessage(message);
 }, "parseAnthropicMessage");
 var parseAnthropicInput = /* @__PURE__ */ __name((request) => {
-  const messages = (request.messages || []).map(parseAnthropicMessage);
+  const messages = normalizeAnthropicConversation(request.messages || []);
   const system = request.system;
   if (system != null) {
     messages.unshift({

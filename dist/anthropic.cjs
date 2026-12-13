@@ -1,4 +1,4 @@
-"use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }
+"use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }
 
 var _chunkAAK25EVYcjs = require('./chunk-AAK25EVY.cjs');
 
@@ -69,6 +69,142 @@ var normalizeContent = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (co
     return content;
   return serializeValue(content);
 }, "normalizeContent");
+var stringifyToolArguments = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (value) => {
+  if (typeof value === "string")
+    return value;
+  const serialized = serializeValue(value);
+  return JSON.stringify(_nullishCoalesce(serialized, () => ( {})));
+}, "stringifyToolArguments");
+var stringifyToolResultContent = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (value) => {
+  if (typeof value === "string")
+    return value;
+  if (value == null)
+    return "";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  const serialized = serializeValue(value);
+  if (Array.isArray(serialized) && serialized.every(
+    (item) => item && typeof item === "object" && item.type === "text" && typeof item.text === "string"
+  )) {
+    return serialized.map((item) => item.text).join("\n\n");
+  }
+  return JSON.stringify(serialized, null, 2);
+}, "stringifyToolResultContent");
+var buildTrackedToolCall = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (toolCall) => {
+  const serializedToolCall = serializeValue(toolCall) || {};
+  const fn = getProperty(serializedToolCall, "function") || {};
+  return _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
+    id: getProperty(serializedToolCall, "id"),
+    type: "function",
+    function: _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
+      name: getProperty(fn, "name") || getProperty(serializedToolCall, "name"),
+      arguments: getProperty(fn, "arguments") != null ? stringifyToolArguments(getProperty(fn, "arguments")) : stringifyToolArguments(getProperty(serializedToolCall, "input"))
+    })
+  });
+}, "buildTrackedToolCall");
+var parseExistingToolCalls = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (toolCalls) => {
+  if (!Array.isArray(toolCalls))
+    return [];
+  return toolCalls.map(buildTrackedToolCall).filter((toolCall) => _optionalChain([toolCall, 'optionalAccess', _2 => _2.id]));
+}, "parseExistingToolCalls");
+var registerToolCallNames = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (toolNameById, toolCalls) => {
+  for (const toolCall of toolCalls || []) {
+    const id = getProperty(toolCall, "id");
+    const name = getProperty(getProperty(toolCall, "function"), "name");
+    if (id != null && name != null) {
+      toolNameById[id] = name;
+    }
+  }
+}, "registerToolCallNames");
+var buildBaseTrackedMessage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (message, overrides = {}) => _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
+  role: getProperty(message, "role"),
+  content: normalizeContent(getProperty(message, "content")),
+  parsed_output: serializeValue(getProperty(message, "parsed_output")),
+  refusal: getProperty(message, "refusal"),
+  name: getProperty(message, "name"),
+  tool_call_id: getProperty(message, "tool_call_id"),
+  id: getProperty(message, "id"),
+  model: getProperty(message, "model"),
+  stop_reason: getProperty(message, "stop_reason"),
+  stop_sequence: getProperty(message, "stop_sequence"),
+  ...overrides
+}), "buildBaseTrackedMessage");
+var normalizeAssistantMessage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (message, toolNameById = {}) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"));
+  const existingToolCalls = parseExistingToolCalls(
+    getProperty(message, "tool_calls") || getProperty(message, "toolCalls")
+  );
+  const contentToolCalls = [];
+  let content = normalizedContent;
+  if (Array.isArray(normalizedContent)) {
+    const remainingContent = [];
+    for (const block of normalizedContent) {
+      if (getProperty(block, "type") === "tool_use") {
+        contentToolCalls.push(buildTrackedToolCall(block));
+      } else {
+        remainingContent.push(block);
+      }
+    }
+    content = remainingContent.length ? remainingContent : void 0;
+  }
+  const toolCalls = [...existingToolCalls, ...contentToolCalls];
+  registerToolCallNames(toolNameById, toolCalls);
+  return buildBaseTrackedMessage(message, {
+    content,
+    tool_calls: toolCalls.length ? toolCalls : void 0
+  });
+}, "normalizeAssistantMessage");
+var normalizeUserMessages = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (message, toolNameById) => {
+  const normalizedContent = normalizeContent(getProperty(message, "content"));
+  if (!Array.isArray(normalizedContent)) {
+    return [buildBaseTrackedMessage(message, { content: normalizedContent })];
+  }
+  const userContent = [];
+  const toolMessages = [];
+  for (const block of normalizedContent) {
+    if (getProperty(block, "type") !== "tool_result") {
+      userContent.push(block);
+      continue;
+    }
+    const toolUseId = getProperty(block, "tool_use_id") || getProperty(block, "toolUseId");
+    toolMessages.push(
+      _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
+        role: "tool",
+        content: stringifyToolResultContent(getProperty(block, "content")),
+        name: toolUseId ? toolNameById[toolUseId] : void 0,
+        tool_call_id: toolUseId
+      })
+    );
+  }
+  const normalizedMessages = [];
+  if (userContent.length) {
+    normalizedMessages.push(
+      buildBaseTrackedMessage(message, {
+        content: userContent
+      })
+    );
+  }
+  normalizedMessages.push(...toolMessages);
+  return normalizedMessages;
+}, "normalizeUserMessages");
+var normalizeAnthropicConversation = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (messages) => {
+  const normalizedMessages = [];
+  const toolNameById = {};
+  for (const message of messages || []) {
+    const role = getProperty(message, "role");
+    if (role === "assistant") {
+      normalizedMessages.push(normalizeAssistantMessage(message, toolNameById));
+      continue;
+    }
+    if (role === "user") {
+      normalizedMessages.push(...normalizeUserMessages(message, toolNameById));
+      continue;
+    }
+    normalizedMessages.push(buildBaseTrackedMessage(message));
+  }
+  return normalizedMessages;
+}, "normalizeAnthropicConversation");
 var parseUsage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (usage) => {
   if (!usage)
     return void 0;
@@ -111,21 +247,13 @@ var buildMetadata = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (messa
 var parseAnthropicMessage = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (message) => {
   if (!message)
     return void 0;
-  return _chunkN7OQZ4QPcjs.cleanExtra.call(void 0, {
-    role: getProperty(message, "role"),
-    content: normalizeContent(getProperty(message, "content")),
-    parsed_output: serializeValue(getProperty(message, "parsed_output")),
-    refusal: getProperty(message, "refusal"),
-    name: getProperty(message, "name"),
-    tool_call_id: getProperty(message, "tool_call_id"),
-    id: getProperty(message, "id"),
-    model: getProperty(message, "model"),
-    stop_reason: getProperty(message, "stop_reason"),
-    stop_sequence: getProperty(message, "stop_sequence")
-  });
+  if (getProperty(message, "role") === "assistant") {
+    return normalizeAssistantMessage(message);
+  }
+  return buildBaseTrackedMessage(message);
 }, "parseAnthropicMessage");
 var parseAnthropicInput = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (request) => {
-  const messages = (request.messages || []).map(parseAnthropicMessage);
+  const messages = normalizeAnthropicConversation(request.messages || []);
   const system = request.system;
   if (system != null) {
     messages.unshift({
@@ -177,11 +305,11 @@ var updateUsageState = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (to
   if (!usage)
     return;
   const parsedUsage = parseUsage(usage);
-  if (_optionalChain([parsedUsage, 'optionalAccess', _2 => _2.prompt]) != null)
+  if (_optionalChain([parsedUsage, 'optionalAccess', _3 => _3.prompt]) != null)
     tokenUsage.prompt = parsedUsage.prompt;
-  if (_optionalChain([parsedUsage, 'optionalAccess', _3 => _3.completion]) != null)
+  if (_optionalChain([parsedUsage, 'optionalAccess', _4 => _4.completion]) != null)
     tokenUsage.completion = parsedUsage.completion;
-  if (_optionalChain([parsedUsage, 'optionalAccess', _4 => _4.promptCached]) != null)
+  if (_optionalChain([parsedUsage, 'optionalAccess', _5 => _5.promptCached]) != null)
     tokenUsage.promptCached = parsedUsage.promptCached;
   for (const key of Object.keys(USAGE_METADATA_KEYS)) {
     const value = getProperty(usage, key);
@@ -250,7 +378,7 @@ var consumeStreamEvent = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (
 var buildTrackedParams = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (request) => {
   const rawExtra = {};
   for (const param of PARAMS_TO_CAPTURE) {
-    if (_optionalChain([request, 'optionalAccess', _5 => _5[param]]) != null) {
+    if (_optionalChain([request, 'optionalAccess', _6 => _6[param]]) != null) {
       rawExtra[param] = serializeValue(request[param]);
     }
   }
@@ -261,7 +389,7 @@ var parseTrackedResult = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (
     "output" in result && result.output ? result.output : result
   ),
   metadata: "metadata" in result && result.metadata ? result.metadata : buildMetadata(result),
-  tokensUsage: "tokensUsage" in result && result.tokensUsage ? result.tokensUsage : parseUsage(_optionalChain([result, 'optionalAccess', _6 => _6.usage]))
+  tokensUsage: "tokensUsage" in result && result.tokensUsage ? result.tokensUsage : parseUsage(_optionalChain([result, 'optionalAccess', _7 => _7.usage]))
 }), "parseTrackedResult");
 var buildTrackedRequest = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (request, defaults = {}) => {
   const providerRequest = { ...request };
@@ -349,7 +477,7 @@ var wrapTrackedStream = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (s
       }
       try {
         const result = await iterator.throw(error);
-        if (_optionalChain([result, 'optionalAccess', _7 => _7.done])) {
+        if (_optionalChain([result, 'optionalAccess', _8 => _8.done])) {
           await finishSuccess();
         }
         return result;
@@ -362,7 +490,7 @@ var wrapTrackedStream = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (s
       return this;
     }
   }), "wrapIterator");
-  const wrappedController = _optionalChain([stream, 'optionalAccess', _8 => _8.controller]) ? new Proxy(stream.controller, {
+  const wrappedController = _optionalChain([stream, 'optionalAccess', _9 => _9.controller]) ? new Proxy(stream.controller, {
     get(target, prop, receiver) {
       if (prop === "abort") {
         return (...args) => {
@@ -462,8 +590,8 @@ var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, 
         return wrappedStreamPromise;
       }, "getWrappedStream");
       return buildPromiseLike(getWrappedStream(), {
-        asResponse: typeof _optionalChain([result, 'optionalAccess', _9 => _9.asResponse]) === "function" ? result.asResponse.bind(result) : void 0,
-        withResponse: typeof _optionalChain([result, 'optionalAccess', _10 => _10.withResponse]) === "function" ? async () => {
+        asResponse: typeof _optionalChain([result, 'optionalAccess', _10 => _10.asResponse]) === "function" ? result.asResponse.bind(result) : void 0,
+        withResponse: typeof _optionalChain([result, 'optionalAccess', _11 => _11.withResponse]) === "function" ? async () => {
           const [payload, wrappedStream] = await Promise.all([
             result.withResponse(),
             getWrappedStream()
@@ -486,8 +614,8 @@ var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, 
       }
     );
     return buildPromiseLike(trackedPromise, {
-      asResponse: typeof _optionalChain([result, 'optionalAccess', _11 => _11.asResponse]) === "function" ? result.asResponse.bind(result) : void 0,
-      withResponse: typeof _optionalChain([result, 'optionalAccess', _12 => _12.withResponse]) === "function" ? async () => {
+      asResponse: typeof _optionalChain([result, 'optionalAccess', _12 => _12.asResponse]) === "function" ? result.asResponse.bind(result) : void 0,
+      withResponse: typeof _optionalChain([result, 'optionalAccess', _13 => _13.withResponse]) === "function" ? async () => {
         const [payload] = await Promise.all([
           result.withResponse(),
           trackedPromise
@@ -498,14 +626,14 @@ var createTrackedCreate = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, 
   };
 }, "createTrackedCreate");
 function monitorAnthropic(anthropic, params = {}) {
-  if (_optionalChain([anthropic, 'optionalAccess', _13 => _13.messages, 'optionalAccess', _14 => _14.create])) {
+  if (_optionalChain([anthropic, 'optionalAccess', _14 => _14.messages, 'optionalAccess', _15 => _15.create])) {
     anthropic.messages.create = createTrackedCreate(
       anthropic.messages,
       anthropic.messages.create,
       params
     );
   }
-  if (_optionalChain([anthropic, 'optionalAccess', _15 => _15.beta, 'optionalAccess', _16 => _16.messages, 'optionalAccess', _17 => _17.create])) {
+  if (_optionalChain([anthropic, 'optionalAccess', _16 => _16.beta, 'optionalAccess', _17 => _17.messages, 'optionalAccess', _18 => _18.create])) {
     anthropic.beta.messages.create = createTrackedCreate(
       anthropic.beta.messages,
       anthropic.beta.messages.create,

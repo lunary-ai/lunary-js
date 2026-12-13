@@ -48,7 +48,7 @@ console.log(result.choices[0])
 
 ## 🤖 Anthropic Integration
 
-`monitorAnthropic()` wraps Anthropic's official TypeScript SDK without changing the way you call Anthropic. It supports `messages.create(...)`, raw streaming via `messages.create({ stream: true })`, `messages.parse(...)`, `messages.stream(...)`, and the beta helper surface such as `beta.messages.stream(...)` and `beta.messages.toolRunner(...)`.
+`monitorAnthropic()` wraps Anthropic's official TypeScript SDK without changing the way you call Anthropic. It supports `messages.create(...)`, raw streaming via `messages.create({ stream: true })`, `messages.parse(...)`, `messages.stream(...)`, and the beta helper surface such as `beta.messages.stream(...)` and `beta.messages.toolRunner(...)`. The helper APIs described here require `@anthropic-ai/sdk >= 0.86.0`.
 
 ```javascript
 import Anthropic from "@anthropic-ai/sdk"
@@ -86,7 +86,7 @@ const stream = anthropic.messages.stream({
 const finalMessage = await stream.finalMessage()
 ```
 
-Anthropic validates the provider-side `metadata` object. Use Anthropic-supported fields such as `user_id` there, and use Lunary's `tags`, `userId`, and `userProps` for observability context.
+Anthropic validates the provider-side `metadata` object. Use Anthropic-supported fields such as `user_id` there, and use Lunary's `tags`, `userId`, and `userProps` for observability context. In Lunary, Anthropic tool interactions render through the existing tool-call and tool-message UI, while Anthropic-specific blocks such as `thinking` and `server_tool_use` stay visible as blocks.
 
 ## Delivery diagnostics
 
