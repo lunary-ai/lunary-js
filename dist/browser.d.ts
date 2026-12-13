@@ -1,4 +1,4 @@
-import { L as Lunary } from './lunary-7-kpXyun.js';
+import { L as Lunary } from './lunary-aLNkZPQN.js';
 import { cJSON, RunType, EventName, RunEvent } from './types.js';
 
 declare class FrontendLunary extends Lunary {

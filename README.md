@@ -88,6 +88,20 @@ const finalMessage = await stream.finalMessage()
 
 Anthropic validates the provider-side `metadata` object. Use Anthropic-supported fields such as `user_id` there, and use Lunary's `tags`, `userId`, and `userProps` for observability context.
 
+## Delivery diagnostics
+
+Call `await lunary.flush()` before exiting to wait for active and queued batches.
+Delivery is best-effort. A resolved flush does not guarantee every event was stored.
+The SDK reports failures to `console.error` even with verbose logging off.
+Check `http_status`, `batch_size`, `rejected` (explicit event failures), and
+`unconfirmed` (events without a reliable result). Failure diagnostics omit keys,
+payloads, run IDs and server error text. Verbose mode separately logs event data.
+
+Each request contains up to 20 events and times out after 10 seconds when
+`AbortController` is available. The SDK does not retry failed batches.
+The server may have processed some events before a connection failed.
+Later events continue in separate batches.
+
 ## 📖 Documentation
 
 Full docs are available [here](https://lunary.ai/docs/js).

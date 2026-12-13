@@ -86,10 +86,6 @@ var generateUUID = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, () => {
     return (c == "x" ? r : r & 7 | 8).toString(16);
   });
 }, "generateUUID");
-async function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-_chunkEC6JY3PVcjs.__name.call(void 0, sleep, "sleep");
 var teeAsync = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (iterable) => {
   const AsyncIteratorProto = Object.getPrototypeOf(
     Object.getPrototypeOf(async function* () {
@@ -234,6 +230,7 @@ var Thread = (_class = class {
 
 // src/lunary.ts
 var MAX_CHUNK_SIZE = 20;
+var INGEST_TIMEOUT_MS = 1e4;
 var Lunary = (_class2 = class {
   static {
     _chunkEC6JY3PVcjs.__name.call(void 0, this, "Lunary");
@@ -245,13 +242,13 @@ var Lunary = (_class2 = class {
   
   
   __init5() {this.queue = []}
-  __init6() {this.queueRunning = false}
-  __init7() {this.templateCache = {}}
-  __init8() {this.didWarnAboutAppId = false}
+
+  __init6() {this.templateCache = {}}
+  __init7() {this.didWarnAboutAppId = false}
   /**
    * @param {LunaryOptions} options
    */
-  constructor(ctx) {;_class2.prototype.__init5.call(this);_class2.prototype.__init6.call(this);_class2.prototype.__init7.call(this);_class2.prototype.__init8.call(this);_class2.prototype.__init9.call(this);_class2.prototype.__init10.call(this);_class2.prototype.__init11.call(this);_class2.prototype.__init12.call(this);_class2.prototype.__init13.call(this);_class2.prototype.__init14.call(this);
+  constructor(ctx) {;_class2.prototype.__init5.call(this);_class2.prototype.__init6.call(this);_class2.prototype.__init7.call(this);_class2.prototype.__init8.call(this);_class2.prototype.__init9.call(this);_class2.prototype.__init10.call(this);_class2.prototype.__init11.call(this);_class2.prototype.__init12.call(this);_class2.prototype.__init13.call(this);
     this.init({
       publicKey: checkEnv("LUNARY_PRIVATE_KEY") || checkEnv("LUNARY_PUBLIC_KEY") || checkEnv("LUNARY_APP_ID") || checkEnv("LLMONITOR_APP_ID"),
       privateKey: checkEnv("LUNARY_PRIVATE_KEY"),
@@ -334,32 +331,72 @@ var Lunary = (_class2 = class {
     }
   }
   // Wait 500ms to allow other events to be added to the queue
-  __init9() {this.debouncedProcessQueue = debounce(() => this.processQueue())}
-  async processQueue() {
-    if (!this.queue.length || this.queueRunning)
-      return;
-    this.queueRunning = true;
+  __init8() {this.debouncedProcessQueue = debounce(() => this.processQueue())}
+  processQueue() {
+    if (this.inFlight)
+      return this.inFlight;
+    if (!this.queue.length)
+      return Promise.resolve();
+    this.inFlight = this.drainQueue();
+    return this.inFlight;
+  }
+  async drainQueue() {
     try {
-      if (this.verbose)
-        console.log(`Lunary: Sending events now to ${this.apiUrl}`);
-      const copy = this.queue.slice();
-      await fetch(`${this.apiUrl}/v1/runs/ingest`, {
+      while (this.queue.length) {
+        await this.sendBatch(this.queue.splice(0, MAX_CHUNK_SIZE));
+      }
+    } finally {
+      this.inFlight = void 0;
+    }
+  }
+  async sendBatch(events) {
+    let status;
+    const report = /* @__PURE__ */ _chunkEC6JY3PVcjs.__name.call(void 0, (reason, rejected = 0, unconfirmed = events.length) => {
+      console.error(
+        `Lunary: Ingestion failed. ${reason} http_status=${_nullishCoalesce(status, () => ( "n/a"))} batch_size=${events.length} rejected=${rejected} unconfirmed=${unconfirmed}. Batch will not be retried.`
+      );
+    }, "report");
+    let stage = "Could not encode events.";
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : void 0;
+    const timeout = controller && setTimeout(() => controller.abort(), INGEST_TIMEOUT_MS);
+    try {
+      const body = JSON.stringify({ events });
+      stage = "Request failed. Delivery unconfirmed.";
+      const response = await fetch(`${this.apiUrl}/v1/runs/ingest`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer " + (this.privateKey || this.publicKey)
         },
-        body: JSON.stringify({ events: copy })
+        body,
+        signal: _optionalChain([controller, 'optionalAccess', _28 => _28.signal])
       });
+      status = response.status;
+      if (!response.ok) {
+        await _optionalChain([response, 'access', _29 => _29.body, 'optionalAccess', _30 => _30.cancel, 'call', _31 => _31(), 'access', _32 => _32.catch, 'call', _33 => _33(() => {
+        })]);
+        return report("HTTP request rejected.");
+      }
+      stage = "Invalid acknowledgment. Delivery unconfirmed.";
+      const data = await response.json();
+      const results = _optionalChain([data, 'optionalAccess', _34 => _34.results]);
+      if (!Array.isArray(results) || results.length > events.length) {
+        return report(stage);
+      }
+      const rejected = results.filter((item) => _optionalChain([item, 'optionalAccess', _35 => _35.success]) === false).length;
+      const accepted = results.filter((item) => _optionalChain([item, 'optionalAccess', _36 => _36.success]) === true).length;
+      const unconfirmed = events.length - accepted - rejected;
+      if (rejected || unconfirmed) {
+        return report("Incomplete delivery.", rejected, unconfirmed);
+      }
       if (this.verbose)
         console.log("Lunary: Events sent");
-      this.queue = this.queue.slice(copy.length);
-      this.queueRunning = false;
-      if (this.queue.length)
-        this.processQueue();
-    } catch (error) {
-      this.queueRunning = false;
-      console.error("Error sending event(s) to Lunary", error);
+    } catch (e2) {
+      report(
+        _optionalChain([controller, 'optionalAccess', _37 => _37.signal, 'access', _38 => _38.aborted]) ? "Request timed out. Delivery unconfirmed." : stage
+      );
+    } finally {
+      clearTimeout(timeout);
     }
   }
   /**
@@ -367,7 +404,7 @@ var Lunary = (_class2 = class {
    * @param {string} datasetSlug - The slug of the dataset to get.
    * @returns {Promise<Run[]>} The dataset's runs.
    */
-  __init10() {this.getDataset = async (datasetId) => {
+  __init9() {this.getDataset = async (datasetId) => {
     try {
       const response = await fetch(`${this.apiUrl}/v1/datasets/${datasetId}`, {
         method: "GET",
@@ -392,7 +429,7 @@ var Lunary = (_class2 = class {
    * const template = await lunary.getRawTemplate("welcome")
    * console.log(template)
    */
-  __init11() {this.getRawTemplate = async (slug) => {
+  __init10() {this.getRawTemplate = async (slug) => {
     const cacheEntry = this.templateCache[slug];
     const now = Date.now();
     if (cacheEntry && now - cacheEntry.timestamp < 6e4) {
@@ -426,7 +463,7 @@ var Lunary = (_class2 = class {
    * const template = await lunary.renderTemplate("welcome", { name: "John" })
    * console.log(template)
    */
-  __init12() {this.renderTemplate = async (slug, data) => {
+  __init11() {this.renderTemplate = async (slug, data) => {
     const { id: templateId, content, extra } = await this.getRawTemplate(slug);
     const textMode = typeof content === "string";
     try {
@@ -450,7 +487,7 @@ var Lunary = (_class2 = class {
    * @example
    * monitor.trackFeedback("some-id", { thumbs: "up" });
    **/
-  __init13() {this.trackFeedback = (runId, feedback, overwrite = false) => {
+  __init12() {this.trackFeedback = (runId, feedback, overwrite = false) => {
     if (!runId || typeof runId !== "string")
       return console.error("Lunary: No message ID provided to track feedback");
     if (typeof feedback !== "object")
@@ -467,7 +504,7 @@ var Lunary = (_class2 = class {
    * Get feedback for a message or run.
    * @param {string} runId - The ID of the message or the run.
    */
-  __init14() {this.getFeedback = async (runId) => {
+  __init13() {this.getFeedback = async (runId) => {
     if (!runId || typeof runId !== "string")
       return console.error("Lunary: No message ID provided to get feedback");
     const response = await fetch(`${this.apiUrl}/v1/runs/${runId}/feedback`, {
@@ -560,21 +597,9 @@ var Lunary = (_class2 = class {
       extra: cleanError(error)
     });
   }
-  /**
-   * Make sure the queue is flushed before exiting the program
-   */
-  async flush() {
-    if (!this.queueRunning) {
-      return await this.processQueue();
-    }
-    let counter = 0;
-    while (this.queueRunning) {
-      sleep(100);
-      counter++;
-      if (counter === 10) {
-        break;
-      }
-    }
+  /** Wait for the active batch and queued events to finish their delivery attempts. */
+  flush() {
+    return this.processQueue();
   }
 }, _class2);
 var lunary_default = Lunary;

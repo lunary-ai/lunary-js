@@ -17,8 +17,8 @@ lunary.init({
   verbose: false,
 })
 
-const buildResponse = () =>
-  new Response(JSON.stringify({ results: [] }), {
+const buildResponse = (events: unknown[] = []) =>
+  Response.json({ results: events.map(() => ({ success: true })) }, {
     status: 200,
     headers: { "Content-Type": "application/json" },
   })
@@ -89,8 +89,9 @@ describe("anthropic", () => {
     lunary.queue = []
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
       async (_input, init) => {
-        payloads.push(JSON.parse(String(init?.body || "{}")))
-        return buildResponse()
+        const payload = JSON.parse(String(init?.body || "{}"))
+        payloads.push(payload)
+        return buildResponse(payload.events)
       },
     )
   })
